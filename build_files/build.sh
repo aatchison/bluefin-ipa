@@ -155,8 +155,9 @@ systemctl enable autofs.service oddjobd.service
 systemctl is-enabled autofs.service oddjobd.service
 
 # /var is host state on an ostree/bootc system, NOT image content: anything a
-# build leaves under /var is discarded, and a deployed host boots with a /var
-# populated only by systemd-tmpfiles. So the directories freeipa-client and
+# build leaves under /var seeds a host once, at install, and is never updated
+# by an upgrade or rebase, so a host's /var is in practice populated by
+# systemd-tmpfiles. So the directories freeipa-client and
 # certmonger declare in their RPMs simply do not exist on a fresh host, even
 # though the packages above are unquestionably installed. fulton hit this on
 # 2026-08-10 -- `rpm -q freeipa-client` green, and ipa-client-install failing
@@ -171,7 +172,7 @@ install -D -m 0644 -o root -g root \
 # host in exactly the state this file exists to prevent, with a green build and
 # a green `test -f`. --dry-run is what makes this safe to run in the build:
 # it resolves and validates every line without creating anything, which matters
-# because directories created here under /var would be thrown away regardless.
+# because directories created here under /var would never reach an existing host.
 systemd-tmpfiles --dry-run --create /usr/lib/tmpfiles.d/bluefin-ipa-var.conf
 
 # Parsing clean is not the same as saying anything. An empty -- or truncated --
@@ -255,9 +256,12 @@ set -x
 
 dnf5 clean all
 
-# Per-build dnf state that `bootc container lint` flags under /var: the
-# transaction log and the countme cookies. They differ on every build, so they
-# only churn the layer, and /var from an image seeds a host once at install and
-# is never updated afterwards -- nothing reads them on a deployed system.
-rm -f /var/log/dnf5.log*
-rm -rf /var/lib/dnf/repos
+# Per-build dnf and ldconfig state that `bootc container lint` warns about:
+# the transaction log, countme cookies, repo lock and ldconfig cache. They
+# differ on every build, so they only churn the layer, and nothing on a
+# deployed host needs them (dnf and ldconfig recreate what they use).
+# `ostree container commit` used to sweep this kind of thing; the lint only
+# reports it, so the cleanup is explicit now.
+rm -f /var/log/dnf5.log* /var/lib/dnf/system-repo.lock \
+      /var/cache/ldconfig/aux-cache
+rm -rf /var/lib/dnf/repos /run/dnf

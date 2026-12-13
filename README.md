@@ -52,8 +52,8 @@ image.
 
 **Also in, and easy to miss:** `/usr/lib/tmpfiles.d/bluefin-ipa-var.conf`. On an
 ostree/bootc system `/var` is host state, not image content — anything the build
-writes there is discarded, and a deployed host starts with a `/var` populated only
-by `systemd-tmpfiles`. So a baked-in RPM can be fully installed and still be
+writes there seeds a host once, at install, and is never updated by an upgrade or
+rebase, so in practice a host's `/var` is populated by `systemd-tmpfiles`. So a baked-in RPM can be fully installed and still be
 missing every directory it declares under `/var`. fulton hit this on 2026-08-10:
 `rpm -q freeipa-client` green, and `ipa-client-install` failing one `mkdir` at a
 time on `/var/lib/ipa-client/sysrestore`, then `/var/lib/ipa-client/pki`.
