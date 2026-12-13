@@ -22,9 +22,10 @@ VARIANT="${1:-bluefin}"
 #
 # Installing it HERE works because dnf5 runs the sysusers scriptlet normally
 # during the build, so the account exists before any file is chowned to it.
-# Note the account lands in the image's /etc/group, which `ostree container
-# commit` relocates to /usr/etc/group -- NOT /usr/lib/group, which belongs to
-# the upstream base and a derived build cannot write. The distinction matters:
+# Note the account lands in the image's /etc/group, which ostree carries as
+# the image's default /etc and merges into the host's at deploy -- NOT
+# /usr/lib/group, which belongs to the upstream base and a derived build
+# cannot write. The distinction matters:
 # baking unbound in fixes THIS package, but layering some other package that
 # owns unbound-group files on a running host would still hit the same error.
 
@@ -253,3 +254,10 @@ done < <(find /usr/lib/efi /usr/lib/bootupd/updates -type f \
 set -x
 
 dnf5 clean all
+
+# Per-build dnf state that `bootc container lint` flags under /var: the
+# transaction log and the countme cookies. They differ on every build, so they
+# only churn the layer, and /var from an image seeds a host once at install and
+# is never updated afterwards -- nothing reads them on a deployed system.
+rm -f /var/log/dnf5.log*
+rm -rf /var/lib/dnf/repos

@@ -9,7 +9,12 @@ ARG VARIANT="bluefin"
 
 COPY build_files/ /ctx/
 
+# `bootc container lint`, not `ostree container commit`. The latter is
+# deprecated (it says so in the build log) and refuses to run on a base with
+# no /sysroot/ostree/repo -- which is what ucore-hci:stable became with FCOS
+# 45.20261118: "error: Not in an ostree-based container environment". The lint
+# is the documented replacement and a real gate: its errors fail the build.
 RUN --mount=type=cache,dst=/var/cache/libdnf5,sharing=locked \
     /ctx/build.sh "${VARIANT}" && \
     rm -rf /ctx && \
-    ostree container commit
+    bootc container lint
