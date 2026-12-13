@@ -65,14 +65,37 @@ case "$VARIANT" in
   bluefin|bluefin-dx)
     # ghostty is NOT in the Fedora repos -- it comes from the scottames COPR,
     # which is how judah had it layered. Enable the COPR only for this install,
-    # then disable it again: a host booting this image should not carry a
-    # third-party repo enabled at runtime, where it could silently shadow base
-    # packages later.
+    # then remove it again: a host booting this image should not carry a
+    # third-party repo at runtime, where it could silently shadow base packages
+    # later.
     dnf5 -y install dnf5-plugins
     dnf5 -y copr enable scottames/ghostty
     dnf5 -y install ghostty
-    dnf5 -y copr disable scottames/ghostty
     rpm -q ghostty
+
+    # `copr disable` is not enough: it only flips enabled=0 and leaves the
+    # .repo file behind, and the COPR's signing key stays imported in the
+    # rpmdb, where rpm trusts it for any package it signs. A host that later
+    # re-enabled the repo, or layered an RPM signed by that key, would accept
+    # it silently. Remove both, and assert they are gone.
+    dnf5 -y copr remove scottames/ghostty
+    if compgen -G '/etc/yum.repos.d/*scottames*ghostty*' >/dev/null; then
+        echo "build.sh: ghostty COPR repo file left behind" >&2
+        exit 1
+    fi
+    # `|| true` because rpm -q exits 1 when no gpg-pubkey is installed at all,
+    # which pipefail would turn into a build abort here.
+    # rpm 6 keeps the full key fingerprint in the gpg-pubkey VERSION, which is
+    # what `rpmkeys --delete` takes (`rpm -e gpg-pubkey-...` is deprecated).
+    copr_keys=$( { rpm -q gpg-pubkey --qf '%{VERSION}\t%{PACKAGER}\n' || true; } |
+                awk -F'\t' '$2 ~ /scottames#ghostty@/ {print $1}')
+    for fpr in $copr_keys; do
+        rpmkeys --delete "$fpr"
+    done
+    if rpm -q gpg-pubkey --qf '%{PACKAGER}\n' | grep -q 'scottames#ghostty@'; then
+        echo "build.sh: ghostty COPR signing key still in the rpmdb" >&2
+        exit 1
+    fi
 
     # virt-manager ships in the bluefin-dx base and is absent from plain
     # bluefin. judah is on plain bluefin and connects only to REMOTE libvirt

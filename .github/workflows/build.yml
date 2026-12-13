@@ -19,10 +19,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # No id-token: signing uses the SIGNING_SECRET key, not keyless OIDC, so
+    # nothing here needs to mint a GitHub identity token.
     permissions:
       contents: read
       packages: write
-      id-token: write
     strategy:
       # One broken variant/channel should not hide the others' results.
       fail-fast: false
@@ -41,7 +42,10 @@ jobs:
             channel: stable
 
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to full commit SHAs, version beside each. This job
+      # holds SIGNING_SECRET and packages: write, so a moved tag would be
+      # running someone else's code with our signing key.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Reclaim runner disk
         # Bluefin images are large; the default runner fills up mid-pull.
@@ -69,18 +73,53 @@ jobs:
             echo "datetag=${{ matrix.channel }}-$(date -u +%Y%m%d)-${{ github.run_number }}"
           } >> "$GITHUB_OUTPUT"
 
+      # Needed before the build now, not only for signing: the base image is
+      # verified first. cosign-release is spelled out so the signing format
+      # cannot change under us with an installer bump; v2.5.2 is what @v3
+      # resolved to before pinning.
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+        with:
+          cosign-release: v2.5.2
+
+      # Fail closed on the base image. Without this, whatever sits at
+      # ublue-os/<variant>:<channel> gets built on and re-signed with OUR key,
+      # which would launder an upstream compromise into a signature every host
+      # trusts. Resolve the tag to a digest once, verify that digest against
+      # ublue-os.pub, and build FROM the digest so the bytes built are the bytes
+      # checked -- the tag can move between steps, the digest cannot.
+      #
+      # ublue-os.pub is committed rather than fetched at build time. It matches
+      # cosign.pub in ublue-os/bluefin and ublue-os/ucore and the
+      # /etc/pki/containers/ublue-os.pub shipped inside the images. If ublue
+      # rotates, this step goes red and the key is updated here by hand.
+      #
+      # --new-bundle-format=false: ublue signs with the classic .sig tag. The
+      # bluefin images also carry keyless SBOM/provenance referrers, which a
+      # new-format lookup finds first and rejects as "expected key signature,
+      # not certificate".
+      - name: Verify base image signature
+        id: base
+        run: |
+          src="ghcr.io/ublue-os/${{ matrix.variant }}"
+          digest=$(skopeo inspect --no-tags --format '{{.Digest}}' \
+                     "docker://${src}:${{ matrix.channel }}")
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::could not resolve ${src}:${{ matrix.channel }} to a digest"
+            exit 1
+          fi
+          cosign verify --new-bundle-format=false --key ublue-os.pub \
+            "${src}@${digest}" > /dev/null
+          echo "Verified ${src}:${{ matrix.channel }} = ${digest}"
+          echo "ref=${src}@${digest}" >> "$GITHUB_OUTPUT"
+
       - name: Build
         run: |
           podman build \
-            --build-arg BASE_IMAGE="ghcr.io/ublue-os/${{ matrix.variant }}" \
-            --build-arg BASE_TAG="${{ matrix.channel }}" \
+            --build-arg BASE_REF="${{ steps.base.outputs.ref }}" \
             --build-arg VARIANT="${{ matrix.variant }}" \
             --tag "${{ steps.meta.outputs.image }}:${{ matrix.channel }}" \
             --tag "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.datetag }}" \
             .
-
-      - uses: sigstore/cosign-installer@v3
-        if: github.event_name != 'pull_request'
 
       # podman and cosign do not share a credential store: podman writes
       # $XDG_RUNTIME_DIR/containers/auth.json, cosign (go-containerregistry)
