@@ -1,0 +1,10 @@
+# Keeps the SHA-pinned actions in .github/workflows current. Dependabot bumps
+# the SHA and the version comment together. It does NOT bump the
+# `cosign-release:` input to cosign-installer -- that is a manual change, and a
+# deliberate one, since it decides the signature format hosts verify.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

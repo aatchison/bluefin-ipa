@@ -46,6 +46,10 @@ jobs:
       # holds SIGNING_SECRET and packages: write, so a moved tag would be
       # running someone else's code with our signing key.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Nothing after checkout uses git auth; don't leave the token in
+          # .git/config for every later step to read.
+          persist-credentials: false
 
       - name: Reclaim runner disk
         # Bluefin images are large; the default runner fills up mid-pull.
@@ -100,15 +104,28 @@ jobs:
       - name: Verify base image signature
         id: base
         run: |
+          # Retries cover registry/TUF blips only; every path still ends in
+          # exit 1 unless verification itself succeeded.
+          retry() {
+            local n
+            for n in 1 2 3; do
+              "$@" && return 0
+              [ "$n" = 3 ] || sleep $((n * 15))
+            done
+            return 1
+          }
           src="ghcr.io/ublue-os/${{ matrix.variant }}"
-          digest=$(skopeo inspect --no-tags --format '{{.Digest}}' \
+          digest=$(retry skopeo inspect --no-tags --format '{{.Digest}}' \
                      "docker://${src}:${{ matrix.channel }}")
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::could not resolve ${src}:${{ matrix.channel }} to a digest"
             exit 1
           fi
-          cosign verify --new-bundle-format=false --key ublue-os.pub \
-            "${src}@${digest}" > /dev/null
+          if ! retry cosign verify --new-bundle-format=false --key ublue-os.pub \
+                 "${src}@${digest}" > /dev/null; then
+            echo "::error::${src}@${digest} failed signature verification against ublue-os.pub"
+            exit 1
+          fi
           echo "Verified ${src}:${{ matrix.channel }} = ${digest}"
           echo "ref=${src}@${digest}" >> "$GITHUB_OUTPUT"
 
