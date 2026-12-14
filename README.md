@@ -43,7 +43,8 @@ swapped. `bootc status` becomes the single source of truth, and
 **In:** `freeipa-client`, `sssd-ipa`, `oddjob-mkhomedir` — the client software —
 plus `mosh` and `ghostty`, which hosts were layering. `ghostty` is not in Fedora;
 it comes from the `scottames` COPR, which the build enables for the install and
-then disables again so hosts do not boot with a third-party repo live.
+then removes again, repo file and imported signing key both, so hosts do not
+boot with a third-party repo or trust anchor left behind.
 
 **Out:** everything host-specific. `/etc/ipa`, the host keytab, `sssd.conf`,
 `~/.k5login` collision workarounds. bootc preserves `/etc` across upgrades and

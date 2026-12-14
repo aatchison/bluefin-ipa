@@ -1,7 +1,9 @@
-ARG BASE_IMAGE="ghcr.io/ublue-os/bluefin-dx"
-ARG BASE_TAG="latest"
+# CI passes a digest reference (image@sha256:...) that it has already verified
+# against ublue-os.pub, so the build uses exactly the bytes that were checked.
+# A tag here is only for local builds, which are never signed or pushed.
+ARG BASE_REF="ghcr.io/ublue-os/bluefin-dx:latest"
 
-FROM ${BASE_IMAGE}:${BASE_TAG}
+FROM ${BASE_REF}
 
 # Which image family this is. build.sh keys desktop-only packages off it, since
 # ucore is a headless server image and has no use for a GUI terminal.

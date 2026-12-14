@@ -65,14 +65,59 @@ case "$VARIANT" in
   bluefin|bluefin-dx)
     # ghostty is NOT in the Fedora repos -- it comes from the scottames COPR,
     # which is how judah had it layered. Enable the COPR only for this install,
-    # then disable it again: a host booting this image should not carry a
-    # third-party repo enabled at runtime, where it could silently shadow base
-    # packages later.
+    # then remove it again: a host booting this image should not carry a
+    # third-party repo at runtime, where it could silently shadow base packages
+    # later.
     dnf5 -y install dnf5-plugins
     dnf5 -y copr enable scottames/ghostty
     dnf5 -y install ghostty
-    dnf5 -y copr disable scottames/ghostty
     rpm -q ghostty
+
+    # The COPR key is fetched over HTTPS from the same server as the RPM, so
+    # pin it: the key dnf imported must be this exact fingerprint, and the
+    # installed ghostty must be signed by it. A substituted key or package
+    # fails the build here, before anything is signed or pushed. If scottames
+    # rotates the key, this goes red and the fingerprint is updated by hand
+    # after checking the new key out of band.
+    ghostty_fpr=2defb319ccc3f393b6daeab297c83ca0feb5dafb
+    ghostty_sig=$(rpm -q --qf '%{RSAHEADER:pgpsig}' ghostty)
+    case "$ghostty_sig" in
+        *"Key ID ${ghostty_fpr: -16}") ;;
+        *)
+            echo "build.sh: ghostty not signed by pinned COPR key: ${ghostty_sig}" >&2
+            exit 1
+            ;;
+    esac
+
+    # `copr disable` is not enough: it only flips enabled=0 and leaves the
+    # .repo file behind, and the COPR's signing key stays imported in the
+    # rpmdb, where rpm trusts it for any package it signs. A host that later
+    # re-enabled the repo, or layered an RPM signed by that key, would accept
+    # it silently. Remove both, and assert they are gone.
+    dnf5 -y copr remove scottames/ghostty
+    if compgen -G '/etc/yum.repos.d/*scottames*ghostty*' >/dev/null; then
+        echo "build.sh: ghostty COPR repo file left behind" >&2
+        exit 1
+    fi
+    # `|| true` because rpm -q exits 1 when no gpg-pubkey is installed at all,
+    # which pipefail would turn into a build abort here.
+    # rpm 6 keeps the full key fingerprint in the gpg-pubkey VERSION, which is
+    # what `rpmkeys --delete` takes (`rpm -e gpg-pubkey-...` is deprecated).
+    copr_keys=$( { rpm -q gpg-pubkey --qf '%{VERSION}\t%{PACKAGER}\n' || true; } |
+                awk -F'\t' '$2 ~ /scottames#ghostty@/ {print $1}')
+    if [ "$copr_keys" != "$ghostty_fpr" ]; then
+        echo "build.sh: imported ghostty COPR key(s) '${copr_keys}' != pinned ${ghostty_fpr}" >&2
+        exit 1
+    fi
+    rpmkeys --delete "$ghostty_fpr"
+    # Captured first, then grepped: `rpm ... | grep -q` under pipefail can
+    # fail OPEN, since grep -q exits on the first match, rpm takes SIGPIPE,
+    # and the non-zero pipeline reads as "not found".
+    remaining_keys=$(rpm -q gpg-pubkey --qf '%{PACKAGER}\n' || true)
+    if grep -q 'scottames#ghostty@' <<<"$remaining_keys"; then
+        echo "build.sh: ghostty COPR signing key still in the rpmdb" >&2
+        exit 1
+    fi
 
     # virt-manager ships in the bluefin-dx base and is absent from plain
     # bluefin. judah is on plain bluefin and connects only to REMOTE libvirt
